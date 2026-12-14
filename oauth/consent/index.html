@@ -95,6 +95,12 @@
     mostrar("carregando");
     const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
     if (error) {
+      // Sessão salva neste navegador que já não vale (saiu em outro lugar, expirou): pede o login de novo
+      if (error.name === "AuthSessionMissingError" || error.status === 401 || error.status === 403 || /session/i.test(error.message)) {
+        await supabase.auth.signOut({ scope: "local" });
+        mostrar("login");
+        return erro("Sua sessão expirou. Entre de novo.");
+      }
       mostrar("carregando");
       $("carregando").innerHTML = "";
       return erro(`Não deu para abrir o pedido: ${error.message}. Volte ao Claude e tente conectar de novo.`);
@@ -134,7 +140,7 @@
   }
   $("autorizar").addEventListener("click", () => decidir(true));
   $("recusar").addEventListener("click", () => decidir(false));
-  $("sair").addEventListener("click", async (e) => { e.preventDefault(); await supabase.auth.signOut(); mostrar("login"); });
+  $("sair").addEventListener("click", async (e) => { e.preventDefault(); await supabase.auth.signOut({ scope: "local" }); mostrar("login"); });
 
   continuar();
 </script>

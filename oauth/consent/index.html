@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Gestor · Autorizar acesso</title>
+<style>
+  :root { --fundo:#FAF6EF; --cartao:#FFFFFF; --marrom:#5A3A28; --laranja:#B8541A; --texto:#2B211B; --sutil:#7A6A5E; --borda:#E8DFD3; --carmim:#A3123A; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;
+         background:var(--fundo); color:var(--texto); font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { width:100%; max-width:420px; background:var(--cartao); border:1px solid var(--borda); border-radius:20px; padding:28px; }
+  h1 { margin:0 0 4px; color:var(--marrom); font:600 24px/1.2 Georgia, "Times New Roman", serif; }
+  p { margin:8px 0; }
+  .sutil { color:var(--sutil); font-size:14px; }
+  label { display:block; margin:14px 0 6px; font-size:14px; color:var(--marrom); font-weight:600; }
+  input { width:100%; padding:12px 14px; border:1px solid var(--borda); border-radius:12px; font:inherit; background:#fff; }
+  input:focus { outline:2px solid var(--laranja); outline-offset:1px; }
+  button { width:100%; margin-top:16px; padding:13px; border:0; border-radius:12px; font:600 16px/1 inherit; cursor:pointer; }
+  .acao { background:var(--laranja); color:#fff; }
+  .secundario { background:transparent; color:var(--marrom); border:1px solid var(--borda); }
+  button:disabled { opacity:.6; cursor:default; }
+  .caixa { margin:16px 0; padding:14px; border-radius:12px; background:var(--fundo); }
+  .caixa b { color:var(--marrom); }
+  .erro { color:var(--carmim); font-size:14px; min-height:1em; }
+  .alerta { color:var(--carmim); font-weight:600; }
+  ul { margin:6px 0 0; padding-left:20px; }
+  a { color:var(--laranja); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Gestor</h1>
+  <p class="sutil" id="subtitulo">Autorizar acesso aos seus dados</p>
+
+  <section id="carregando"><p class="sutil">Carregando…</p></section>
+
+  <form id="login" hidden>
+    <p>Entre com o seu usuário do Supabase para continuar.</p>
+    <label for="email">E-mail</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="senha">Senha</label>
+    <input id="senha" type="password" autocomplete="current-password" required>
+    <button class="acao" type="submit" id="entrar">Entrar</button>
+  </form>
+
+  <section id="consentimento" hidden>
+    <p><b id="cliente"></b> quer acessar o seu Gestor.</p>
+    <div class="caixa">
+      <p>Conta: <b id="usuario"></b></p>
+      <p>Depois volta para: <b id="destino"></b></p>
+      <p class="alerta" id="aviso" hidden>Atenção: este endereço não é do Claude. Se você não pediu isso, recuse.</p>
+    </div>
+    <p class="sutil">Com acesso, ele pode:</p>
+    <ul class="sutil">
+      <li>ver, criar e concluir tarefas de Casa e do Complexo;</li>
+      <li>ver contas, saldos e lançamentos;</li>
+      <li>mandar Pix e saldos para a fila (o app confere antes de lançar).</li>
+    </ul>
+    <p class="sutil">Ele não mexe em dinheiro nem apaga nada.</p>
+    <button class="acao" id="autorizar">Autorizar</button>
+    <button class="secundario" id="recusar">Recusar</button>
+    <p class="sutil" style="margin-top:16px">Não é você? <a href="#" id="sair">Sair</a></p>
+  </section>
+
+  <p class="erro" id="erro"></p>
+</main>
+
+<script type="module">
+  import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
+
+  // Endereço e chave PUBLICÁVEL do projeto (feitos para ficar públicos; quem protege os dados é o login e o RLS)
+  const supabase = createClient(
+    "https://fzsayxxjfibhlzsgsupg.supabase.co",
+    "sb_publishable_ztTGWP3Ixwr9D3Qr6L0xbg_KO6r-98O",
+  );
+
+  const $ = (id) => document.getElementById(id);
+  const mostrar = (id) => ["carregando", "login", "consentimento"].forEach((s) => ($(s).hidden = s !== id));
+  const erro = (msg) => ($("erro").textContent = msg ?? "");
+  const authorizationId = new URLSearchParams(location.search).get("authorization_id");
+
+  async function continuar() {
+    erro();
+    if (!authorizationId) {
+      mostrar("carregando");
+      $("carregando").innerHTML = "<p>Esta página só abre quando o Claude pede acesso ao Gestor (no Claude: Settings › Plugins › Add custom connector).</p>";
+      return;
+    }
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return mostrar("login");
+
+    mostrar("carregando");
+    const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
+    if (error) {
+      mostrar("carregando");
+      $("carregando").innerHTML = "";
+      return erro(`Não deu para abrir o pedido: ${error.message}. Volte ao Claude e tente conectar de novo.`);
+    }
+    // Já autorizado antes: volta direto
+    if (!("authorization_id" in data)) return location.assign(data.redirect_url);
+
+    $("cliente").textContent = data.client?.name || "Um aplicativo";
+    $("usuario").textContent = data.user?.email ?? "";
+    let host = data.redirect_uri;
+    try { host = new URL(data.redirect_uri).host; } catch {}
+    $("destino").textContent = host;
+    $("aviso").hidden = /(^|\.)claude\.(ai|com)$/.test(host);
+    mostrar("consentimento");
+  }
+
+  $("login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("entrar").disabled = true;
+    erro();
+    const { error } = await supabase.auth.signInWithPassword({ email: $("email").value.trim(), password: $("senha").value });
+    $("entrar").disabled = false;
+    $("senha").value = "";
+    if (error) return erro(/invalid/i.test(error.message) ? "E-mail ou senha errados." : error.message);
+    continuar();
+  });
+
+  async function decidir(aprovar) {
+    $("autorizar").disabled = $("recusar").disabled = true;
+    const fn = aprovar ? supabase.auth.oauth.approveAuthorization : supabase.auth.oauth.denyAuthorization;
+    const { data, error } = await fn.call(supabase.auth.oauth, authorizationId, { skipBrowserRedirect: true });
+    if (error) {
+      $("autorizar").disabled = $("recusar").disabled = false;
+      return erro(`Não deu certo: ${error.message}`);
+    }
+    location.assign(data.redirect_url);
+  }
+  $("autorizar").addEventListener("click", () => decidir(true));
+  $("recusar").addEventListener("click", () => decidir(false));
+  $("sair").addEventListener("click", async (e) => { e.preventDefault(); await supabase.auth.signOut(); mostrar("login"); });
+
+  continuar();
+</script>
+</body>
+</html>
